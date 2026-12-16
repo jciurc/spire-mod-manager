@@ -18,8 +18,8 @@ namespace SpireModManager;
 // - the active profile takes it in at launch, or as soon as it's installed while the game runs, as off in its saved
 //   state (it was saved before the mod existed), quietly: a new mod is on (the game's default), and that is the
 //   profile's unsaved edit, which Save keeps and Discard turns off; neither undo nor Revert all takes the entry away;
-// - switching to a profile that has never seen a mod leaves the mod as it is, and the profile keeps it that way
-//   from then on (so a switch never turns a new mod off, or on).
+// - switching to a profile that has never seen a mod leaves the mod as it is (so a switch never turns a new mod off,
+//   or on), and the profile takes it in the same way: off in its saved state, so one on is its unsaved edit.
 // The mod managers (this one, Better Mod Menu) are never turned on or off by a profile.
 static class Profiles
 {
@@ -118,11 +118,10 @@ static class Profiles
     }
 
     // Takes the installed mods a profile has never seen into its saved state, and into its unsaved edit if it has
-    // one, as they are in the mod list now (so they don't count as an edit). arrived: installed since the active profile
-    // was last used (at launch, or while the game runs), so into the saved state as off (it was saved before they
-    // existed), and their being on is an edit (Track); copy: a
-    // new copy of a mod installed more than once from its source, off in the saved state's entry for its id and source
-    // the same way. True if there were any.
+    // one, as they are in the mod list now (so they don't count as an edit). arrived: installed since the profile was
+    // last used (at launch, on a switch, or while the game runs), so into the saved state as off (it was saved before
+    // they existed), and their being on is an edit (Track); copy: a new copy of a mod installed more than once from its
+    // source, off in the saved state's entry for its id and source the same way. True if there were any.
     static bool TakeIn(Profile? profile, bool arrived = false, Mod? copy = null)
     {
         if (profile == null)
@@ -260,7 +259,7 @@ static class Profiles
         Track(); // the profile being left keeps its edit
         HoldCopies(target); // copies off where it names none, so each group is applied whole
         Apply(target.Edited ?? target.Mods, screen); // mods it has never seen stay as they are,
-        TakeIn(target); // and it keeps them that way from now on
+        TakeIn(target, arrived: true); // and its saved state has them off (saved before they existed): one on is an edit
         Store.Data.ActiveProfile = target.Name;
         Store.Save();
         Track(); // the list as it is now, against the profile (normally the same)
