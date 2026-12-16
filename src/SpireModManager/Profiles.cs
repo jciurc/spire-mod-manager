@@ -14,10 +14,10 @@ namespace SpireModManager;
 // Changing the mod list doesn't change the saved profile: it becomes the profile's unsaved edit, shown as
 // "Unsaved" with Save, Save as new and Discard. Switching away keeps the edit with its profile ("Name *"
 // in the list); coming back restores it, so it is never lost.
-// A mod a profile has never seen (installed since it was last used) joins it as it is in the mod list, which for a
-// new mod is on, the game's default:
-// - the active profile takes it in at launch, or as soon as it's installed while the game runs, quietly: it isn't
-//   an unsaved edit, and neither undo nor Revert all takes it away;
+// A mod a profile has never seen (installed since it was last used):
+// - the active profile takes it in at launch, or as soon as it's installed while the game runs, as off in its saved
+//   state (it was saved before the mod existed), quietly: a new mod is on (the game's default), and that is the
+//   profile's unsaved edit, which Save keeps and Discard turns off; neither undo nor Revert all takes the entry away;
 // - switching to a profile that has never seen a mod leaves the mod as it is, and the profile keeps it that way
 //   from then on (so a switch never turns a new mod off, or on).
 // The mod managers (this one, Better Mod Menu) are never turned on or off by a profile.
@@ -62,19 +62,22 @@ static class Profiles
             data.ActiveProfile = profile.Name;
             changed = true;
         }
-        if (TakeIn(Active))
-            changed = true;
         foreach (var profile in data.Profiles)
             changed |= HoldCopies(profile);
         if (changed)
             Store.Save();
+        // Installed while the game was closed: as one installed while it runs (TakeInInstalled), off in the saved state,
+        // so a new mod that's on is an unsaved edit (Track, below) and not saved as if the player had chosen it. Quietly,
+        // so on a visit to the Modding page too it's no undo step.
+        if (Active is { } active && Unseen(active).Any())
+            History.Quietly(now => TakeIn(now.Profiles.FirstOrDefault(p => p.Name == now.ActiveProfile), arrived: true));
         if (!_watching)
         {
             // From now on, a mod installed while the game runs joins the active profile as it arrives.
             SpireModManager.Installed.Added += TakeInInstalled;
             _watching = true;
         }
-        Track();
+        History.AsCurrent(Track); // the edit follows the mod list: no step of its own (TakeInInstalled)
     }
 
     // A mod installed while the game runs: the active profile takes it in at once as off (the profile was saved before it
@@ -115,8 +118,9 @@ static class Profiles
     }
 
     // Takes the installed mods a profile has never seen into its saved state, and into its unsaved edit if it has
-    // one, as they are in the mod list now (so they don't count as an edit). arrived: installed while the game runs,
-    // so into the saved state as off (it was saved before they existed), and their being on is an edit (Track); copy: a
+    // one, as they are in the mod list now (so they don't count as an edit). arrived: installed since the active profile
+    // was last used (at launch, or while the game runs), so into the saved state as off (it was saved before they
+    // existed), and their being on is an edit (Track); copy: a
     // new copy of a mod installed more than once from its source, off in the saved state's entry for its id and source
     // the same way. True if there were any.
     static bool TakeIn(Profile? profile, bool arrived = false, Mod? copy = null)
