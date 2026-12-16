@@ -554,6 +554,40 @@ static partial class SelfTest
         Input.ParseInputEvent(new InputEventKey { Keycode = Key.S, CtrlPressed = true, Pressed = true });
         await Wait(menu, 0.3);
         Check("Ctrl+S saves the profile", !Profiles.Edited && SavedOn() == wasOn && profile.Edited == null);
+
+        // A mod installed while the game was closed, as the next launch finds it (Profiles.Prepare): one the profile has
+        // never seen. On (the game's default for a new mod), it joins the saved state off, and its being on is the
+        // profile's unsaved edit, which Discard turns off; off, it joins off and is no edit.
+        void Forget() => History.Quietly(data =>
+        {
+            foreach (var each in data.Profiles.Where(p => p.Name == profile.Name))
+                each.Mods.RemoveAll(m => m.Id == "SmmTestUi");
+        });
+        if (!On())
+        {
+            await Toggle(true);
+            Profiles.Save();
+        }
+        Forget();
+        Profiles.Prepare(); // as at launch
+        await Wait(menu, 0.3);
+        var (newOn, _) = Profiles.UnsavedChanges();
+        Check("a mod installed while the game was closed, on: off in the saved profile, its being on an unsaved edit",
+            Profiles.Edited && On() && profile.Mods.Any(m => m.Id == "SmmTestUi" && !m.Enabled) && newOn.Any(m => m.Id == "SmmTestUi"),
+            $"edited {Profiles.Edited}, on {On()}, saved {string.Join(",", profile.Mods.Where(m => m.Id == "SmmTestUi").Select(m => m.Enabled))}, unsaved on {string.Join(",", newOn.Select(m => m.Id))}");
+        Press("DiscardButton");
+        await Wait(menu, 0.3);
+        Check("Discard turns that new mod off", !Profiles.Edited && !On() && profile.Edited == null);
+        Forget();
+        Profiles.Prepare();
+        await Wait(menu, 0.3);
+        Check("a mod installed while the game was closed, off: off in the saved profile, no edit",
+            !Profiles.Edited && !On() && profile.Mods.Any(m => m.Id == "SmmTestUi" && !m.Enabled), $"edited {Profiles.Edited}, on {On()}");
+        if (On() != wasOn)
+        {
+            await Toggle(wasOn); // as it was, saved, for the tests after
+            Profiles.Save();
+        }
     }
 
     // Sharing a profile as CSV text and importing one (ProfileShare): the format on its own, the Share dialog (from the
