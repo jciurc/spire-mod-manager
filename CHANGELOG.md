@@ -3,6 +3,12 @@
 What changed in each Workshop release, for players. Each version's first line is its Workshop change note
 (`changeNote` in `workshop/workshop.json`), word for word.
 
+## 0.2.4 (2026-12-16)
+
+0.2.4:
+- (bug) recently added mods are no longer automatically saved in the current profile
+- (bug) a mod installed both locally and from the workshop now keeps its correct configuration after a restart
+
 ## 0.2.3 (2026-11-24)
 
 0.2.3:
