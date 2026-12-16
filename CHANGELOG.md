@@ -6,7 +6,7 @@ What changed in each Workshop release, for players. Each version's first line is
 ## 0.2.4 (2026-12-16)
 
 0.2.4:
-- new mods are no longer saved to your profile automatically. They stay enabled, and show as an unsaved change you can save or discard
+- (bug) recently added mods are no longer automatically saved in the current profile
 
 ## 0.2.3 (2026-11-24)
 
