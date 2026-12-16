@@ -84,7 +84,8 @@ static partial class SelfTest
 
     // Switching to a profile that has never seen a mod (here: two test mods taken out of the other profile, as if
     // installed since it was last used) leaves the mod as it is, on or off, and that profile takes it in off, so the one
-    // on is its unsaved edit (then saved). The profile left keeps its unsaved edit, which is then discarded.
+    // on is its unsaved edit (then saved; the fixture has it never seen the other test mods either, so they join it the
+    // same way). The profile left keeps its unsaved edit, which is then discarded.
     static async Task TestNewModsOnSwitch(Node menu, NModdingScreen screen, Control content)
     {
         if (Profiles.Active is not { } start || Store.Data.Profiles.FirstOrDefault(p => p != start) is not { } other
@@ -112,7 +113,7 @@ static partial class SelfTest
         var (newOn, newOff) = Profiles.UnsavedChanges();
         Check("that profile takes them in off (saved before they existed): the one on is its unsaved edit, the one off none",
             Saved(other, "SmmTestUi", false) && Saved(other, "SmmTestContent", false) && Profiles.Edited
-            && newOn.Select(m => m.Id).SequenceEqual(["SmmTestUi"]) && newOff.Count == 0,
+            && newOn.Any(m => m.Id == "SmmTestUi") && !newOn.Any(m => m.Id == "SmmTestContent") && newOff.Count == 0,
             $"{string.Join(", ", other.Mods.Where(m => unseen.Contains(m.Id)).Select(m => $"{m.Id}={(m.Enabled ? "on" : "off")}"))}, edited {Profiles.Edited}: +{string.Join(",", newOn.Select(m => m.Id))} -{string.Join(",", newOff.Select(m => m.Id))}");
         Profiles.Save(); // as before this rule, for the tests after: that profile has them as they are
         Profiles.SwitchTo(start, screen);
