@@ -7,6 +7,7 @@ What changed in each Workshop release, for players. Each version's first line is
 
 0.2.4:
 - (bug) recently added mods are no longer automatically saved in the current profile
+- (bug) a mod installed both locally and from the workshop now keeps its correct configuration after a restart
 
 ## 0.2.3 (2026-11-24)
 
