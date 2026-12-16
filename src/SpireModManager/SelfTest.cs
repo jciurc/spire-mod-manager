@@ -1,7 +1,10 @@
+using System.Reflection;
 using System.Text;
 using System.Text.Json.Nodes;
 using Godot;
+using HarmonyLib;
 using MegaCrit.Sts2.Core.Localization;
+using MegaCrit.Sts2.Core.Logging;
 using MegaCrit.Sts2.Core.Modding;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
 using MegaCrit.Sts2.Core.Nodes.GodotExtensions;
@@ -1108,9 +1111,49 @@ static partial class SelfTest
     const string TwinId = "SmmTestTwin";
 
     // The fixture's mod installed from both sources: SmmTestDual 1.0.0 in the mods folder, on, and 2.0.0 in the dev
-    // copy's mods_STEAMTEST (tools/fixtures/mods_STEAMTEST), which the game reads as a Workshop item, off. dev.cs lists
-    // them side by side, local first.
+    // copy's mods_STEAMTEST (tools/fixtures/mods_STEAMTEST), read as a Workshop item (StandInWorkshopFixtures), off.
+    // dev.cs lists them side by side, local first.
     const string DualId = "SmmTestDual";
+
+    // The game up to v0.114.0 read the mods_STEAMTEST folder beside its exe as Workshop items; from v0.115.0 it reads
+    // Workshop mods from Steam alone, and dev runs keep Steam off. So where the game left the folder unread, a dev run's
+    // fixture copies in it are read here, first thing in ModEntry.Init, and left as the older game left them: read by
+    // its own manifest reader as Workshop copies, set Disabled as its RemoveDisabledMods sets a copy that's off, and
+    // after every other mod, where its SortModList puts the ones it won't load. The game's loop is on us, so the list
+    // grows without a version bump (as SameIdLoad's swap leaves it) and the loop reaches each in turn, as before. Only
+    // copies that are off: one that's on would need the game's same-ID rule, which ran before us (no fixture has one).
+    public static void StandInWorkshopFixtures()
+    {
+        if (!ModEntry.IsDevRun || Path.GetDirectoryName(OS.GetExecutablePath()) is not { } exeDir
+            || Path.Combine(exeDir, "mods_STEAMTEST") is var dir && !Directory.Exists(dir))
+            return;
+        static string Norm(string path) => Path.GetFullPath(path).TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
+        if (ModManager.Mods is not List<Mod> list)
+            throw new InvalidOperationException("the game's list of mods isn't a List<Mod>");
+        if (list.Any(m => m.modSource == ModSource.SteamWorkshop && m.path is { } p && Norm(p).StartsWith(Norm(dir), StringComparison.OrdinalIgnoreCase)))
+            return; // the game read it (v0.114.0 and older: --stable's)
+        var read = AccessTools.Method(typeof(ModManager), "ReadModManifest", [typeof(string), typeof(ModSource)])
+            ?? throw new MissingMethodException("ModManager.ReadModManifest(string, ModSource)");
+        var settings = AccessTools.Field(typeof(ModManager), "_settings")?.GetValue(null) as ModSettings;
+        var version = typeof(List<Mod>).GetField("_version", BindingFlags.NonPublic | BindingFlags.Instance)
+            ?? throw new MissingFieldException("List<Mod>._version");
+        foreach (var file in Directory.EnumerateFiles(dir, "*.json", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
+        {
+            if (read.Invoke(null, [file, ModSource.SteamWorkshop]) is not Mod { manifest.id: { } id } mod)
+                continue;
+            if (settings?.IsModDisabled(id, ModSource.SteamWorkshop) != true)
+            {
+                Log.Warn($"[{ModEntry.ModId}] Dev run: the Workshop fixture {id} ({file}) is on, so it isn't stood in; only ones that are off can be");
+                continue;
+            }
+            mod.state = ModLoadState.Disabled;
+            var before = version.GetValue(list);
+            list.Add(mod);
+            version.SetValue(list, before);
+            Log.Info($"[{ModEntry.ModId}] Dev run: the Workshop fixture {id} from {file} stood in, off (this game doesn't read mods_STEAMTEST)");
+            Results.Add($"INFO the fixture's Workshop copy of {id} read from mods_STEAMTEST by the self-test, off, last in the game's list: this game no longer reads that folder");
+        }
+    }
 
     static void DualMissing(string what)
     {
