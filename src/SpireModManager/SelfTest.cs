@@ -532,10 +532,17 @@ static partial class SelfTest
             }
 
             // Save as new with real clicks (this is a copy of the player's data): first an edit (a tickbox),
-            // then the button.
-            var tick = content.GetChildren().OfType<NModMenuRow>().First(r => r.Mod?.manifest?.id != ModEntry.ModId).GetNode<Control>("Tickbox");
+            // then the button. From a saved profile: mods installed since the player's profile was last saved are its
+            // unsaved edit from launch, and the click could take back the only one.
+            if (Profiles.Edited)
+                Profiles.Save();
+            // A mod with one copy, and no manager (a profile never sets those).
+            var tick = content.GetChildren().OfType<NModMenuRow>().First(r => r.Mod is { } mod && mod.manifest?.id is { } id && id != ModEntry.ModId
+                && id != Bmm.ModId && Copies.Others(mod).Count == 0).GetNode<Control>("Tickbox");
+            var tickWas = (tick as NTickbox)?.IsTicked;
             var tickUnder = await RealClick(menu, tick);
-            Check("a real tickbox click makes an unsaved edit", Profiles.Edited, tickUnder);
+            var (tickOn, tickOff) = Profiles.UnsavedChanges();
+            Check("a real tickbox click makes an unsaved edit", Profiles.Edited, $"{tickUnder}; {tick.GetParent<NModMenuRow>().Mod?.manifest?.id} ({tick.GetParent<NModMenuRow>().Mod?.state}) ticked {tickWas} then {(tick as NTickbox)?.IsTicked}, +{tickOn.Count} -{tickOff.Count}, active {Profiles.Active?.Name}, {Profiles.Active?.Mods.Count} saved");
             var profiles = Store.Data.Profiles.Count;
             var bar = screen.GetNode("ModsBorder/SpireModManagerProfileBar");
             var activeName = Profiles.Active?.Name ?? "";
@@ -1454,7 +1461,14 @@ static partial class SelfTest
     {
         if (DisplayServer.GetName() == "headless") // no mouse there: press it directly
         {
-            target.EmitSignal(BaseButton.SignalName.Pressed);
+            // The game's tickbox answers Toggled, not Pressed: a press alone leaves it as it was.
+            if (target is NTickbox tickbox)
+            {
+                tickbox.IsTicked = !tickbox.IsTicked;
+                tickbox.EmitSignal(NTickbox.SignalName.Toggled, tickbox);
+            }
+            else
+                target.EmitSignal(BaseButton.SignalName.Pressed);
             await Wait(menu, 0.3);
             return "headless: pressed directly";
         }
