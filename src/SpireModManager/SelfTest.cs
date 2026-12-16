@@ -532,8 +532,11 @@ static partial class SelfTest
             }
 
             // Save as new with real clicks (this is a copy of the player's data): first an edit (a tickbox),
-            // then the button.
-            var tick = content.GetChildren().OfType<NModMenuRow>().First(r => r.Mod?.manifest?.id != ModEntry.ModId).GetNode<Control>("Tickbox");
+            // then the button. From a saved profile: mods installed since the player's profile was last saved are its
+            // unsaved edit from launch, and the click could take back the only one.
+            if (Profiles.Edited)
+                Profiles.Save();
+            var tick =content.GetChildren().OfType<NModMenuRow>().First(r => r.Mod?.manifest?.id != ModEntry.ModId).GetNode<Control>("Tickbox");
             var tickUnder = await RealClick(menu, tick);
             Check("a real tickbox click makes an unsaved edit", Profiles.Edited, tickUnder);
             var profiles = Store.Data.Profiles.Count;
