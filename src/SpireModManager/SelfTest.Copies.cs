@@ -2667,12 +2667,14 @@ static partial class SelfTest
             && !SameIdLoad.Reordered(Rebuild("SmmSameIdB", "SmmSameIdA"), null)
             && SameIdLoad.SettleSaves(Rebuild(ModEntry.ModId, "SmmSameIdB", "SmmSameIdA"), readList)
             && !SameIdLoad.SettleSaves(Rebuild(ModEntry.ModId, "SmmSameIdA", "SmmSameIdB"), readList));
-        // A copy new this launch (its source not in the list the game read): it keeps what the rebuild gave it (the
-        // id's first entry's, as the game does without us), and nothing else changes.
+        // A copy new this launch (its source not in the list the game read): the game read it as on and loaded it, and the
+        // rebuild gave it the id's first entry's off. Put on, the other copy as read, the one on first in the id's places
+        // (TestSameIdNewCopy has the launches around it).
         List<SettingsSaveMod> withNew = [E(ModEntry.ModId, ModSource.ModsDirectory, true), E(X, ModSource.ModsDirectory, false), E(X, ModSource.SteamWorkshop, false)];
         var newChanged = SameIdLoad.SettleList(withNew, [(ModEntry.ModId, ModSource.ModsDirectory, true), (X, ModSource.ModsDirectory, false)]);
-        Check("... a copy new this launch (its source not in the list read): it keeps the rebuild's, nothing to save", !newChanged
-            && withNew.Select(e => e.IsEnabled).SequenceEqual([true, false, false]), string.Join(", ", withNew.Select(e => $"{e.Id}/{e.Source}={e.IsEnabled}")));
+        var newSaid = string.Join(", ", withNew.Select(e => $"{e.Id}/{e.Source}={e.IsEnabled}"));
+        Check("... a copy new this launch (its source not in the list read), the rebuild giving it the first entry's off: on, as the game read it, the "
+            + "other copy as read, the one on first", newChanged && newSaid == $"{ModEntry.ModId}/ModsDirectory=True, {X}/SteamWorkshop=True, {X}/ModsDirectory=False", newSaid);
         // Ours from two sources, the Workshop entry read off at launch (the player unticked it) and turned on by the rebuild
         // (it copies the local entry's on): Repair puts it off again, and nothing turns it back on; once.
         List<SettingsSaveMod> ours = [E(ModEntry.ModId, ModSource.ModsDirectory, true), E(ModEntry.ModId, ModSource.SteamWorkshop, true), E(X, ModSource.ModsDirectory, true)];
@@ -2701,6 +2703,86 @@ static partial class SelfTest
             + $"{string.Join(", ", FileCopiesOff())}, copy_picks in the file {fileJson?.ContainsKey("copy_picks")}, version {Store.Data.Version}");
         if (loadedFirst)
             Results.Add("INFO same ID, settling: ours loaded first this launch, so Settle had nothing of ours to move");
+    }
+
+    // Jordan's game, 2026-11-26 (beta v0.114.0), launch by launch: a local copy, and a Workshop copy of it that arrived
+    // while the game ran. On our page the local copy went off and the Workshop one stayed on, which writes no entry for it
+    // (Dependencies.Set makes none for a copy turned on, as the game's toggle doesn't), and the relaunch saved that list.
+    // The next launch, through the game's own check (ModSettings.IsModDisabled, by id and source): the Workshop copy, with
+    // no entry, loads. Its rebuild gives it the local copy's off (it matches by id); the real Settle puts it on again and
+    // saves, so the launch after loads it too and keeps it on. And where a copy marked on didn't load this launch, the page
+    // says a relaunch is pending: its status, and the pending note.
+    static void TestSameIdNewCopy()
+    {
+        const string x = "SmmSameIdNew";
+        const ModSource L = ModSource.ModsDirectory, W = ModSource.SteamWorkshop;
+        var (ours, local, workshop) = (Made(ModEntry.ModId, "SpireModManager", ModLoadState.Loaded), Made(x, "NewLocal"), Made(x, "NewWorkshop", item: 9001));
+        static SettingsSaveMod E(string id, ModSource source, bool on) => new() { Id = id, Source = source, IsEnabled = on };
+        static List<(string, ModSource, bool)> Read(List<SettingsSaveMod> list) => [.. list.Select(e => (e.Id, e.Source, e.IsEnabled))];
+        // The saved list as a launch reads it (the game's ModSettings, a copy).
+        static ModSettings Launched(List<SettingsSaveMod> saved)
+        {
+            var settings = new ModSettings();
+            settings.ModList.AddRange(saved.Select(e => E(e.Id, e.Source, e.IsEnabled)));
+            return settings;
+        }
+        // The game's rebuild at the first main menu: its mods in the order that loaded, each with its id's first switch in
+        // the list read (by id only), on where it has none.
+        static List<SettingsSaveMod> Rebuilt(List<SettingsSaveMod> read, params Mod[] mods) =>
+            [.. mods.Select(m => new SettingsSaveMod(m) { IsEnabled = read.FirstOrDefault(e => e.Id == m.manifest?.id)?.IsEnabled ?? true })];
+        static string Said(List<SettingsSaveMod> list) => string.Join(", ", list.Select(e => $"{(e.Id == x ? "" : e.Id + "/")}{e.Source}={(e.IsEnabled ? "on" : "off")}"));
+        const string settled = $"{ModEntry.ModId}/ModsDirectory=on, SteamWorkshop=on, ModsDirectory=off";
+
+        // B's save (33580 bytes in his game): the local copy off, no entry for the Workshop copy.
+        List<SettingsSaveMod> b = [E(ModEntry.ModId, L, true), E(x, L, false)];
+        var cLaunch = Launched(b);
+        var cLoads = !cLaunch.IsModDisabled(workshop) && cLaunch.IsModDisabled(local);
+        var c = Rebuilt(b, ours, local, workshop);
+        var coupled = c.FirstOrDefault(e => e.Id == x && e.Source == W) is { IsEnabled: false };
+        var cSaves = SameIdLoad.SettleSaves(c, Read(b));
+        Check("same ID, a Workshop copy that arrived mid-session, the local copy turned off and the Workshop one left on (no entry for it): the next launch "
+            + "loads it (the game's own check), its rebuild gives it the local copy's off, and Settle puts it on again and saves (an entry for it, the local "
+            + "copy off, the one on first)", cLoads && coupled && cSaves && Said(c) == settled,
+            $"launch loads the Workshop copy {cLoads}; rebuild gave it off {coupled}; saves {cSaves}; settled {Said(c)}");
+        // The launch after: by the list Settle saved, the Workshop copy loads again, and its rebuild (now the Workshop
+        // copy's on for both) is put back, the local copy off; nothing new to save.
+        var dLaunch = Launched(c);
+        var dLoads = !dLaunch.IsModDisabled(workshop) && dLaunch.IsModDisabled(local);
+        var d = Rebuilt(c, ours, workshop, local);
+        var dSaves = SameIdLoad.SettleSaves(d, Read(c));
+        Check("... the launch after: the Workshop copy loads again and stays on through that launch's rebuild, the local copy off; nothing new to save",
+            dLoads && !dSaves && Said(d) == settled, $"loads {dLoads}; saves {dSaves}; settled {Said(d)}");
+
+        // A launch that loaded neither copy (both off as read), the Workshop copy turned on since: Pending relaunch on its
+        // status and the page's pending note, as for any mod turned on; loaded, neither.
+        var settings = SaveManager.Instance.SettingsSave.ModSettings ??= new ModSettings();
+        var pendingBefore = ModEntry.HasPendingChanges();
+        (local.state, workshop.state) = (ModLoadState.Disabled, ModLoadState.Disabled);
+        settings.ModList.AddRange([E(x, W, true), E(x, L, false)]);
+        GameMods().AddRange([local, workshop]);
+        Copies.TestRecount();
+        try
+        {
+            var pending = Menus.Text("SPIRE_MOD_MANAGER.STATUS_PENDING");
+            var (offStatus, offPending, offNote) = (ModDetails.Status(workshop), ModDetails.PendingRelaunch(workshop), ModEntry.HasPendingChanges());
+            var localPending = ModDetails.PendingRelaunch(local);
+            workshop.state = ModLoadState.Loaded;
+            Copies.TestRecount();
+            var (onStatus, onPending) = (ModDetails.Status(workshop), ModDetails.PendingRelaunch(workshop));
+            Check("... a launch that loaded neither copy, the Workshop one turned on since: it reads Pending relaunch, and the page's pending note shows (where "
+                + "nothing else was pending); the local copy, off and not loaded, isn't; once the Workshop copy is loaded, it isn't either",
+                offPending && offStatus.Contains(pending) && (pendingBefore || offNote) && !localPending && !onPending && !onStatus.Contains(pending),
+                $"not loaded: {offStatus} (pending {offPending}, note {offNote}, before {pendingBefore}); local pending {localPending}; loaded: {onStatus} (pending {onPending})");
+            if (pendingBefore)
+                Results.Add("INFO same ID, a copy marked on that didn't load: something else was pending already, so the note's check proves nothing here");
+        }
+        finally
+        {
+            GameMods().Remove(local);
+            GameMods().Remove(workshop);
+            settings.ModList.RemoveAll(e => e.Id == x);
+            Copies.TestRecount();
+        }
     }
 
     // The fixture's mod from both sources this launch (DualId: its Workshop copy off, which the game's rebuild lists after

@@ -161,6 +161,7 @@ static partial class SelfTest
             await Step(() => TestSameIdPlan());
             await Step(() => TestSameIdLaunch());
             await Step(() => TestSameIdSettle());
+            await Step(() => TestSameIdNewCopy()); // a copy installed since the last save, through the rebuild and the launch after
             await Step(() => TestDualSettled()); // the fixture's mod from both sources kept together at the main menu (the order rule)
             await Step(() => TestOrderRule()); // the order rule every writer of the list keeps (LoadOrder.Normalize), on made-up lists
             await Step(() => TestCopiesData(outDir));
