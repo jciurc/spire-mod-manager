@@ -85,6 +85,7 @@ static partial class SelfTest
             Check("no popup open", NModalContainer.Instance?.OpenModal == null,
                 NModalContainer.Instance?.OpenModal?.GetType().Name ?? "");
             Check("main menu button", menu.GetNodeOrNull("SpireModManagerMenuButton") != null);
+            await Step(() => TestNewModsAtLaunch()); // first: before anything changes the list or switches profiles
             await TestStep();
             await Step(() => TestMenuButtonLook(menu));
             await Step(() => TestMenuButtonCard(menu));
@@ -180,7 +181,6 @@ static partial class SelfTest
                 firstCount == Menus.Format("SPIRE_MOD_MANAGER.PAGE_ALL", ("count", Menus.Number(ModManager.Mods.Count)))
                 && firstUncategorized == UncategorizedCount(content), $"{firstCount}; uncategorized {firstUncategorized} then {UncategorizedCount(content)}");
             Check("relaunch button", screen.GetNodeOrNull("SpireModManagerRelaunchButton") != null);
-            await Step(() => TestNewModsAtLaunch()); // first: before anything switches profiles
             if (Bmm.Present) // dev.cs test --bmm
                 await Step(() => TestBetterModMenu(menu, screen, content, outDir));
             Check("view toggle", screen.GetNodeOrNull("SpireModManagerViewToggle") != null);
