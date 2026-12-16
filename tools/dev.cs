@@ -35,7 +35,7 @@
 //
 // The dev copy (sts2-dev on the game's drive, STS2_DEV_DIR; sts2-dev-stable for --stable) is hard links to the
 // installed game plus its own mods\ folder (and, during a run, the fixtures' Workshop copies in its mods_STEAMTEST,
-// which the game reads as Workshop items), re-linked after a Steam update of its branch. --force-steam off keeps the
+// read as Workshop items: by the game up to v0.114.0, by the dev build's SelfTest.StandInWorkshopFixtures since), re-linked after a Steam update of its branch. --force-steam off keeps the
 // game's data in %APPDATA%\SlayTheSpire2\default\1\, apart from real saves, and --log-file writes out\dev.log. test
 // resets the sandbox to tools/fixtures and prints out/selftest/results.txt; exit code 1 on any FAIL.
 using System.Diagnostics;
@@ -212,7 +212,7 @@ if (keepsData && NotOurPrepare(crashNotice ? "culprit" : "prepared") is { } notO
         + $"test --crash-prepare{(stable ? " --stable" : "")}{(crashNotice ? ", then test --crash-culprit," : "")} right before this run");
 if (crashNotice && !File.Exists(turnedOff))
     return Fail("no mod turned off in the sandbox: run dotnet run tools/dev.cs test --crash-culprit first (after test --crash-prepare)");
-// Mod Doctor's runs put a fixture mod (MdTestCopy) in a dev copy's mods_STEAMTEST, which the game reads as Workshop items,
+// Mod Doctor's runs put a fixture mod (MdTestCopy) in a dev copy's mods_STEAMTEST (read as Workshop items, see above),
 // and take it out again after every run, as ours do with theirs (SmmTestDual's Workshop copy, tools/fixtures/mods_STEAMTEST);
 // one killed outright can leave it behind, a copy the next run doesn't expect. Only those fixtures go, and only while we
 // hold the lock (no other run is using the dev copy).
@@ -741,8 +741,9 @@ void SyncMods()
             Directory.CreateDirectory(Path.GetDirectoryName(target) ?? mods);
             File.Copy(file, target);
         }
-        // And the Workshop copies of fixture mods (SmmTestDual's), in the dev copy's mods_STEAMTEST, which the game reads
-        // as Workshop items, so every run has a mod installed from both sources. Taken out after the game exits.
+        // And the Workshop copies of fixture mods (SmmTestDual's), in the dev copy's mods_STEAMTEST, read as Workshop
+        // items (by the game up to v0.114.0; from v0.115.0, which reads Workshop mods from Steam alone, by our dev build
+        // as it starts), so every run has a mod installed from both sources. Taken out after the game exits.
         foreach (var file in Directory.Exists(steamTestFixtures) ? Directory.EnumerateFiles(steamTestFixtures, "*", SearchOption.AllDirectories) : [])
         {
             var target = Path.Combine(steamTest, Path.GetRelativePath(steamTestFixtures, file));
