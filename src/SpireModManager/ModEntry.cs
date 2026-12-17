@@ -71,6 +71,16 @@ internal static class ModEntry
     // that are off: none needs a patch.
     public static void Init()
     {
+#if DEVTOOLS
+        try
+        {
+            SelfTest.StandInWorkshopFixtures(); // dev runs on a game that no longer reads mods_STEAMTEST
+        }
+        catch (Exception e)
+        {
+            Log.Warn($"[{ModId}] Dev run: could not stand in the Workshop fixtures from mods_STEAMTEST: {e}");
+        }
+#endif
         try
         {
             SameIdLoad.Apply();

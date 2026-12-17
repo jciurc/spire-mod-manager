@@ -700,27 +700,31 @@ static class SameIdLoad
         return apart;
     }
 
-    // The game's rebuilt list gives every copy of an id the first entry's on/off (it matches by id only): each id whose
-    // entries at launch (read: the list as the game read it, LaunchGuard.ReadList) had two or more sources gets each
-    // source's own back, off if any of its entries was. A source the launch's list didn't have (a new copy) keeps the
-    // rebuild's. Ours too: a copy of ours the player turned off (on our page or the game's) would otherwise come back on
-    // at every launch, from the copy of ours that's on. True if anything changed.
+    // The game's rebuilt list gives every copy of an id the first entry's on/off (it matches by id only): each id with
+    // two or more sources, at launch (read: the list as the game read it, LaunchGuard.ReadList) or in the rebuild, gets
+    // each source's own back as the launch read it, off if any of its entries was. A source the launch's list didn't
+    // have (a copy installed since its last save, while the game ran or was closed) the game read as on, and loaded so:
+    // it's put on, not left with the first entry's off (a local copy the player turned off took the Workshop copy they
+    // turned on with it, 2026-11-26). Ours too: a copy of ours the player turned off (on our page or the game's) would
+    // otherwise come back on at every launch, from the copy of ours that's on. True if anything changed.
     public static bool Repair(List<SettingsSaveMod> list, IReadOnlyList<(string Id, ModSource Source, bool On)>? read)
     {
         if (read == null)
             return false;
         var changed = false;
-        foreach (var id in read.GroupBy(e => e.Id).Where(g => g.Select(e => e.Source).Distinct().Count() > 1).Select(g => g.Key))
+        var ids = read.Select(e => (e.Id, e.Source)).Concat(list.Select(e => (e.Id, e.Source))).GroupBy(e => e.Id)
+            .Where(g => g.Select(e => e.Source).Distinct().Count() > 1).Select(g => g.Key).ToList();
+        foreach (var id in ids)
         {
             var put = new List<string>();
-            foreach (var source in read.Where(e => e.Id == id).Select(e => e.Source).Distinct())
+            foreach (var source in list.Where(e => e.Id == id).Select(e => e.Source).Distinct())
             {
-                var on = read.Where(e => e.Id == id && e.Source == source).All(e => e.On);
+                var on = read.Where(e => e.Id == id && e.Source == source).All(e => e.On); // none read: on, as the game read it
                 var wrong = list.Where(e => e.Id == id && e.Source == source && e.IsEnabled != on).ToList();
                 foreach (var entry in wrong)
                     entry.IsEnabled = on;
                 if (wrong.Count > 0)
-                    put.Add($"({id}, {source}) {(on ? "on" : "off")}");
+                    put.Add($"({id}, {source}) {(on ? "on" : "off")}" + (read.Any(e => e.Id == id && e.Source == source) ? "" : " (no entry at launch: read as on)"));
             }
             if (put.Count == 0)
                 continue;

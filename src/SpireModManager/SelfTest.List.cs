@@ -14,9 +14,11 @@ namespace SpireModManager;
 // The self-test's checks of the main list: new mods, notes, search, many mods, Load Order, the page bar, its filters.
 static partial class SelfTest
 {
-    // New mods and profiles. The fixture's Default profile doesn't list the test mods, which
-    // are on (the game's default for a new mod): they joined it at launch, on, quietly (no unsaved edit, and so
-    // already in the state the session started from, which Changes and Revert all compare with).
+    // New mods and profiles. The fixture's Default profile doesn't list the test mods, which are on (the game's default
+    // for a new mod): they joined it at launch off, as installed while the game was closed, and their being on is its
+    // unsaved edit, already so in the state the session started from (which Changes and Revert all compare with). Then
+    // the fixture's profile is made to hold them as on (in every state the undo history has), so the tests after start
+    // from a saved profile.
     // The page link on our title's baseline, with or without a taller fallback a mod adds to the game's shared fonts (for
     // its own script): the letters don't use it, though each font's own ascent and height grow (Jordan's game, 22 Oct: the
     // link 7 px low at 1440p).
@@ -58,22 +60,32 @@ static partial class SelfTest
             Results.Add("SKIP new mods at launch: needs the test mods");
             return;
         }
-        Check("mods the active profile had never seen joined it at launch, on", ids.All(id => profile.Mods.Any(m => m.Id == id && m.Enabled)),
+        Check("mods the active profile had never seen joined its saved state at launch, off", ids.All(id => profile.Mods.Any(m => m.Id == id && !m.Enabled)),
             string.Join(", ", profile.Mods.Select(m => $"{m.Id}={(m.Enabled ? "on" : "off")}")));
         // The fixture twins too, copy by copy, as the launch reads our file from before copies had a box each: its legacy
-        // pick (B) on, the other off beside it, no copy named.
+        // pick (B) the one on in the list, the other off beside it, no copy named.
         if (Copies.TwinGroups().Any(g => g.Id == TwinId))
-            Check("... the twins copy by copy: the legacy pick on, the other off beside it, as the launch has them",
-                profile.Mods.FirstOrDefault(m => m.Id == TwinId && m.Source == ModSource.ModsDirectory) is { Enabled: true, Copy: null, CopiesOff: ["l:SmmTestTwinA"] },
+            Check("... the twins copy by copy: off, the other copy off beside the legacy pick, as the launch has them",
+                profile.Mods.FirstOrDefault(m => m.Id == TwinId && m.Source == ModSource.ModsDirectory) is { Enabled: false, Copy: null, CopiesOff: ["l:SmmTestTwinA"] },
                 string.Join(", ", profile.Mods.Where(m => m.Id == TwinId).Select(m => $"{m.Source} {m.Enabled} {m.Copy} off [{string.Join(",", m.CopiesOff ?? [])}]")));
         var (on, off) = Profiles.UnsavedChanges();
-        Check("quietly: no unsaved edit, and already so in the launch state", !Profiles.Edited && ids.All(id => OnInSnapshot(History.Loaded, id)),
-            $"edited {Profiles.Edited} (+{string.Join(", +", on.Select(m => m.Name))} -{string.Join(", -", off.Select(m => m.Name))}), in the launch state {ids.Count(id => OnInSnapshot(History.Loaded, id))} of {ids.Length}");
+        Check("their being on is the profile's unsaved edit, and already so in the launch state",
+            Profiles.Edited && ids.All(id => on.Any(m => m.Id == id) && OnInSnapshot(History.Loaded, id, enabled: false)),
+            $"edited {Profiles.Edited} (+{string.Join(", +", on.Select(m => m.Name))} -{string.Join(", -", off.Select(m => m.Name))}), off in the launch state {ids.Count(id => OnInSnapshot(History.Loaded, id, enabled: false))} of {ids.Length}");
+
+        // The fixture's profile holds them as the list has them, in every state, so the tests after start saved.
+        History.Quietly(data =>
+        {
+            if (data.Profiles.FirstOrDefault(p => p.Name == data.ActiveProfile) is { Edited: { } edit } active)
+                (active.Mods, active.Edited, active.EditedAt) = (edit.ToList(), null, null);
+        });
+        Check("... then saved, for the tests after", !Profiles.Edited && ids.All(id => OnInSnapshot(History.Loaded, id)), $"edited {Profiles.Edited}");
     }
 
     // Switching to a profile that has never seen a mod (here: two test mods taken out of the other profile, as if
-    // installed since it was last used) leaves the mod as it is, on or off, and that profile keeps it that way from
-    // then on. The profile left keeps its unsaved edit, which is then discarded.
+    // installed since it was last used) leaves the mod as it is, on or off, and that profile takes it in off, so the one
+    // on is its unsaved edit (then saved; the fixture has it never seen the other test mods either, so they join it the
+    // same way). The profile left keeps its unsaved edit, which is then discarded.
     static async Task TestNewModsOnSwitch(Node menu, NModdingScreen screen, Control content)
     {
         if (Profiles.Active is not { } start || Store.Data.Profiles.FirstOrDefault(p => p != start) is not { } other
@@ -98,9 +110,12 @@ static partial class SelfTest
         await Wait(menu, 0.3);
         Check("switching to a profile that never saw a mod leaves it as it is, on or off", On("SmmTestUi") && !On("SmmTestContent"),
             $"Test UI on {On("SmmTestUi")}, Test Content on {On("SmmTestContent")}");
-        Check("that profile keeps them that way from then on, with no unsaved edit",
-            Saved(other, "SmmTestUi", true) && Saved(other, "SmmTestContent", false) && !Profiles.Edited,
-            $"{string.Join(", ", other.Mods.Where(m => unseen.Contains(m.Id)).Select(m => $"{m.Id}={(m.Enabled ? "on" : "off")}"))}, edited {Profiles.Edited}");
+        var (newOn, newOff) = Profiles.UnsavedChanges();
+        Check("that profile takes them in off (saved before they existed): the one on is its unsaved edit, the one off none",
+            Saved(other, "SmmTestUi", false) && Saved(other, "SmmTestContent", false) && Profiles.Edited
+            && newOn.Any(m => m.Id == "SmmTestUi") && !newOn.Any(m => m.Id == "SmmTestContent") && newOff.Count == 0,
+            $"{string.Join(", ", other.Mods.Where(m => unseen.Contains(m.Id)).Select(m => $"{m.Id}={(m.Enabled ? "on" : "off")}"))}, edited {Profiles.Edited}: +{string.Join(",", newOn.Select(m => m.Id))} -{string.Join(",", newOff.Select(m => m.Id))}");
+        Profiles.Save(); // as before this rule, for the tests after: that profile has them as they are
         Profiles.SwitchTo(start, screen);
         await Wait(menu, 0.3);
         Check("back: the profile left still has its unsaved edit", Profiles.Edited && !On("SmmTestContent") && Saved(start, "SmmTestContent", true));

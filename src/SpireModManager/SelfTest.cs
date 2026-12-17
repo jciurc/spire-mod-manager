@@ -1,7 +1,10 @@
+using System.Reflection;
 using System.Text;
 using System.Text.Json.Nodes;
 using Godot;
+using HarmonyLib;
 using MegaCrit.Sts2.Core.Localization;
+using MegaCrit.Sts2.Core.Logging;
 using MegaCrit.Sts2.Core.Modding;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
 using MegaCrit.Sts2.Core.Nodes.GodotExtensions;
@@ -85,6 +88,7 @@ static partial class SelfTest
             Check("no popup open", NModalContainer.Instance?.OpenModal == null,
                 NModalContainer.Instance?.OpenModal?.GetType().Name ?? "");
             Check("main menu button", menu.GetNodeOrNull("SpireModManagerMenuButton") != null);
+            await Step(() => TestNewModsAtLaunch()); // first: before anything changes the list or switches profiles
             await TestStep();
             await Step(() => TestMenuButtonLook(menu));
             await Step(() => TestMenuButtonCard(menu));
@@ -157,6 +161,7 @@ static partial class SelfTest
             await Step(() => TestSameIdPlan());
             await Step(() => TestSameIdLaunch());
             await Step(() => TestSameIdSettle());
+            await Step(() => TestSameIdNewCopy()); // a copy installed since the last save, through the rebuild and the launch after
             await Step(() => TestDualSettled()); // the fixture's mod from both sources kept together at the main menu (the order rule)
             await Step(() => TestOrderRule()); // the order rule every writer of the list keeps (LoadOrder.Normalize), on made-up lists
             await Step(() => TestCopiesData(outDir));
@@ -180,7 +185,6 @@ static partial class SelfTest
                 firstCount == Menus.Format("SPIRE_MOD_MANAGER.PAGE_ALL", ("count", Menus.Number(ModManager.Mods.Count)))
                 && firstUncategorized == UncategorizedCount(content), $"{firstCount}; uncategorized {firstUncategorized} then {UncategorizedCount(content)}");
             Check("relaunch button", screen.GetNodeOrNull("SpireModManagerRelaunchButton") != null);
-            await Step(() => TestNewModsAtLaunch()); // first: before anything switches profiles
             if (Bmm.Present) // dev.cs test --bmm
                 await Step(() => TestBetterModMenu(menu, screen, content, outDir));
             Check("view toggle", screen.GetNodeOrNull("SpireModManagerViewToggle") != null);
@@ -528,10 +532,17 @@ static partial class SelfTest
             }
 
             // Save as new with real clicks (this is a copy of the player's data): first an edit (a tickbox),
-            // then the button.
-            var tick = content.GetChildren().OfType<NModMenuRow>().First(r => r.Mod?.manifest?.id != ModEntry.ModId).GetNode<Control>("Tickbox");
+            // then the button. From a saved profile: mods installed since the player's profile was last saved are its
+            // unsaved edit from launch, and the click could take back the only one.
+            if (Profiles.Edited)
+                Profiles.Save();
+            // A mod with one copy, and no manager (a profile never sets those).
+            var tick = content.GetChildren().OfType<NModMenuRow>().First(r => r.Mod is { } mod && mod.manifest?.id is { } id && id != ModEntry.ModId
+                && id != Bmm.ModId && Copies.Others(mod).Count == 0).GetNode<Control>("Tickbox");
+            var tickWas = (tick as NTickbox)?.IsTicked;
             var tickUnder = await RealClick(menu, tick);
-            Check("a real tickbox click makes an unsaved edit", Profiles.Edited, tickUnder);
+            var (tickOn, tickOff) = Profiles.UnsavedChanges();
+            Check("a real tickbox click makes an unsaved edit", Profiles.Edited, $"{tickUnder}; {tick.GetParent<NModMenuRow>().Mod?.manifest?.id} ({tick.GetParent<NModMenuRow>().Mod?.state}) ticked {tickWas} then {(tick as NTickbox)?.IsTicked}, +{tickOn.Count} -{tickOff.Count}, active {Profiles.Active?.Name}, {Profiles.Active?.Mods.Count} saved");
             var profiles = Store.Data.Profiles.Count;
             var bar = screen.GetNode("ModsBorder/SpireModManagerProfileBar");
             var activeName = Profiles.Active?.Name ?? "";
@@ -1045,7 +1056,7 @@ static partial class SelfTest
 
     // Each hidden tag against the list's rows, by what it means told from what the page shows or from where the search's
     // decisions say it comes from, not by HiddenTags' own rules: the row's box (#enabled), its chips (#local, #new,
-    // #duplicate), its category as the list files it; a dependency missing or off by Dependencies.Check (#unmet), NeededOff,
+    // #duplicate), its category as the list files it; a dependency missing, off or too old by Dependencies.Check (#unmet), NeededOff,
     // OrderViolations, Copies.Clashing and Loses, the managers both ticked, TurnedOff.StillOff, what changed since launch
     // (ChangedMods, Moves, the edited keys). Wrong: each tag that finds other rows than it means, with them; Found: how many each finds.
     static (List<string> Wrong, string Found) HiddenTagsAsMeant(Control content)
@@ -1056,7 +1067,7 @@ static partial class SelfTest
         bool Chip(Mod mod, string key) => Tags.For(mod).Any(c => !c.Custom && c.Text == Menus.Text(key));
         var order = new Dictionary<Mod, int>(); // missing or off: the order doesn't matter
         bool Unmet(Mod mod) => Copies.Loads(mod)
-            && Dependencies.Of(mod).Any(id => Dependencies.Check(mod, id, order) is Dependencies.Problem.Missing or Dependencies.Problem.Off);
+            && Dependencies.Of(mod).Any(id => Dependencies.Check(mod, id, order) is Dependencies.Problem.Missing or Dependencies.Problem.Off or Dependencies.Problem.Old);
         var neededOff = Dependencies.NeededOff(mods).ToHashSet();
         bool Needed(Mod mod) => !Copies.Loads(mod) && neededOff.Contains(mod);
         var misordered = Dependencies.OrderViolations(LoadOrder.Mods(rows)).Select(v => v.Mod).ToHashSet();
@@ -1108,9 +1119,49 @@ static partial class SelfTest
     const string TwinId = "SmmTestTwin";
 
     // The fixture's mod installed from both sources: SmmTestDual 1.0.0 in the mods folder, on, and 2.0.0 in the dev
-    // copy's mods_STEAMTEST (tools/fixtures/mods_STEAMTEST), which the game reads as a Workshop item, off. dev.cs lists
-    // them side by side, local first.
+    // copy's mods_STEAMTEST (tools/fixtures/mods_STEAMTEST), read as a Workshop item (StandInWorkshopFixtures), off.
+    // dev.cs lists them side by side, local first.
     const string DualId = "SmmTestDual";
+
+    // The game up to v0.114.0 read the mods_STEAMTEST folder beside its exe as Workshop items; from v0.115.0 it reads
+    // Workshop mods from Steam alone, and dev runs keep Steam off. So where the game left the folder unread, a dev run's
+    // fixture copies in it are read here, first thing in ModEntry.Init, and left as the older game left them: read by
+    // its own manifest reader as Workshop copies, set Disabled as its RemoveDisabledMods sets a copy that's off, and
+    // after every other mod, where its SortModList puts the ones it won't load. The game's loop is on us, so the list
+    // grows without a version bump (as SameIdLoad's swap leaves it) and the loop reaches each in turn, as before. Only
+    // copies that are off: one that's on would need the game's same-ID rule, which ran before us (no fixture has one).
+    public static void StandInWorkshopFixtures()
+    {
+        if (!ModEntry.IsDevRun || Path.GetDirectoryName(OS.GetExecutablePath()) is not { } exeDir
+            || Path.Combine(exeDir, "mods_STEAMTEST") is var dir && !Directory.Exists(dir))
+            return;
+        static string Norm(string path) => Path.GetFullPath(path).TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
+        if (ModManager.Mods is not List<Mod> list)
+            throw new InvalidOperationException("the game's list of mods isn't a List<Mod>");
+        if (list.Any(m => m.modSource == ModSource.SteamWorkshop && m.path is { } p && Norm(p).StartsWith(Norm(dir), StringComparison.OrdinalIgnoreCase)))
+            return; // the game read it (v0.114.0 and older: --stable's)
+        var read = AccessTools.Method(typeof(ModManager), "ReadModManifest", [typeof(string), typeof(ModSource)])
+            ?? throw new MissingMethodException("ModManager.ReadModManifest(string, ModSource)");
+        var settings = AccessTools.Field(typeof(ModManager), "_settings")?.GetValue(null) as ModSettings;
+        var version = typeof(List<Mod>).GetField("_version", BindingFlags.NonPublic | BindingFlags.Instance)
+            ?? throw new MissingFieldException("List<Mod>._version");
+        foreach (var file in Directory.EnumerateFiles(dir, "*.json", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
+        {
+            if (read.Invoke(null, [file, ModSource.SteamWorkshop]) is not Mod { manifest.id: { } id } mod)
+                continue;
+            if (settings?.IsModDisabled(id, ModSource.SteamWorkshop) != true)
+            {
+                Log.Warn($"[{ModEntry.ModId}] Dev run: the Workshop fixture {id} ({file}) is on, so it isn't stood in; only ones that are off can be");
+                continue;
+            }
+            mod.state = ModLoadState.Disabled;
+            var before = version.GetValue(list);
+            list.Add(mod);
+            version.SetValue(list, before);
+            Log.Info($"[{ModEntry.ModId}] Dev run: the Workshop fixture {id} from {file} stood in, off (this game doesn't read mods_STEAMTEST)");
+            Results.Add($"INFO the fixture's Workshop copy of {id} read from mods_STEAMTEST by the self-test, off, last in the game's list: this game no longer reads that folder");
+        }
+    }
 
     static void DualMissing(string what)
     {
@@ -1410,7 +1461,14 @@ static partial class SelfTest
     {
         if (DisplayServer.GetName() == "headless") // no mouse there: press it directly
         {
-            target.EmitSignal(BaseButton.SignalName.Pressed);
+            // The game's tickbox answers Toggled, not Pressed: a press alone leaves it as it was.
+            if (target is NTickbox tickbox)
+            {
+                tickbox.IsTicked = !tickbox.IsTicked;
+                tickbox.EmitSignal(NTickbox.SignalName.Toggled, tickbox);
+            }
+            else
+                target.EmitSignal(BaseButton.SignalName.Pressed);
             await Wait(menu, 0.3);
             return "headless: pressed directly";
         }
